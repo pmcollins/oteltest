@@ -1,11 +1,11 @@
 import argparse
 import logging
 
-from oteltest.private import run
+from oteltest.private import run_scripts
 from oteltest.version import __version__ as version
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=f"Version {version}")
 
     d_help = "An optional override directory to hold per-script venv directories."
@@ -33,8 +33,11 @@ def main():
     )
     logger = logging.getLogger("oteltest")
 
-    run(args.script_paths, args.venv_parent_dir, args.json_dir, logger)
+    all_tests_passed = run_scripts(
+        args.script_paths, args.venv_parent_dir, args.json_dir, logger
+    )
+    return 0 if all_tests_passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

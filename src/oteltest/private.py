@@ -26,33 +26,35 @@ from oteltest.sink.handler import AccumulatingHandler
 from oteltest.version import __version__
 
 
-def run(script_paths: [str], venv_parent_dir: str, json_dir: str, logger: Logger):
+def run_scripts(
+    script_paths: list[str], venv_parent_dir: str, json_dir: str, logger: Logger
+) -> bool:
     logger.info("oteltest version %s", __version__)
 
     temp_dir = venv_parent_dir or tempfile.mkdtemp()
     logger.info("Using temp dir for venvs: %s", temp_dir)
 
+    all_tests_passed = True
     for script_path in script_paths:
         if os.path.isdir(script_path):
-            handle_dir(script_path, temp_dir, json_dir, logger)
+            script_dir = script_path
+            scripts = ls_scripts(script_dir)
         elif os.path.isfile(script_path):
-            handle_file(script_path, temp_dir, json_dir, logger)
+            script_dir, script_name = os.path.split(script_path)
+            scripts = [script_name]
         else:
             logger.warning("argument %s does not exist", script_path)
+            continue
 
+        sys.path.append(script_dir)
+        for script in scripts:
+            logger.info(
+                "Setting up environment for script %s", os.path.join(script_dir, script)
+            )
+            if not run_one_test(temp_dir, script_dir, script, json_dir, logger):
+                all_tests_passed = False
 
-def handle_dir(dir_path, temp_dir, json_dir, logger):
-    sys.path.append(dir_path)
-    for script in ls_scripts(dir_path):
-        logger.info("Setting up environment for script %s", script)
-        setup_script_environment(temp_dir, dir_path, script, json_dir, logger)
-
-
-def handle_file(file_path, temp_dir, json_dir, logger):
-    logger.info("Setting up environment for file %s", file_path)
-    script_dir = os.path.dirname(file_path)
-    sys.path.append(script_dir)
-    setup_script_environment(temp_dir, script_dir, os.path.basename(file_path), json_dir, logger)
+    return all_tests_passed
 
 
 def ls_scripts(script_dir):
@@ -63,13 +65,16 @@ def ls_scripts(script_dir):
     return scripts
 
 
-def setup_script_environment(venv_parent: str, script_dir: str, script: str, json_dir_base: str, logger: Logger):
+def run_one_test(
+    venv_parent: str, script_dir: str, script: str, json_dir_base: str, logger: Logger
+) -> bool:
+    """Return False if an assertion fails in on_stop() or on_opamp()."""
     module_name = script[:-3]
     module_path = os.path.join(script_dir, script)
     oteltest_class = load_oteltest_class_for_script(module_name, module_path, logger)
     if oteltest_class is None:
         logger.info("No oteltest class present in [%s]", module_name)
-        return
+        return True
     oteltest_instance = oteltest_class()
 
     handler = AccumulatingHandler()
@@ -122,9 +127,12 @@ def setup_script_environment(venv_parent: str, script_dir: str, script: str, jso
             oteltest_instance.on_stop(handler.telemetry, stdout, stderr, returncode)
             if opamp_server is not None:
                 opamp_server.raise_callback_error()
-            logger.info("✅️Success: %s", script)
         except AssertionError as ae:
             logger.info("❌️AssertionError: %s %s", script, ae)
+            return False
+
+        logger.info("✅️Success: %s", script)
+        return True
     finally:
         if opamp_server is not None and not opamp_server_stopped:
             opamp_server.stop()
