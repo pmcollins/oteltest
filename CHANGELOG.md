@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.49.1 (2026-12-15)
+
+- Exit with status `1` when an `on_stop()` or `on_opamp()` assertion fails.
+  The runner saves telemetry and continues with the remaining scripts.
+- Correct `db.operation` values in the SQLAlchemy behavioral golden.
+
 ## 0.49.0 (2026-08-18)
 
 - Add support for embedding OpenTelemetry declarative configuration YAML in an
