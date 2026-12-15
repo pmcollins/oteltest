@@ -35,6 +35,9 @@ oteltest my_script_dir
 
 This will attempt to run all [oteltest-eligible](#script-eligibility) scripts in `my_script_dir`, non-recursively.
 
+If an assertion fails in `on_stop()` or `on_opamp()`, `oteltest` logs the failure and continues with the remaining
+scripts, and exits with status `1` after the run.
+
 #### Operation
 
 Running `oteltest` against a directory containing only `my_script.py`

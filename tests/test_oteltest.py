@@ -4,8 +4,10 @@ import json
 import logging
 import os
 import pickle
+import runpy
 import sys
 from pathlib import Path
+from textwrap import dedent
 from typing import Mapping, Optional, Sequence
 from unittest import mock
 
@@ -21,9 +23,9 @@ from oteltest.private import (
     has_opamp_callback,
     is_test_class,
     load_oteltest_class_for_script,
+    run_one_test,
     run_python_script,
     save_telemetry_json,
-    setup_script_environment,
 )
 from oteltest.sink import _is_json_content_type, _parse_request
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -173,7 +175,48 @@ def test_load_test_class_for_script():
     assert klass is not None
 
 
-def test_opamp_server_lifecycle_is_part_of_script_setup(tmp_path):
+@pytest.mark.parametrize(
+    ("first_test_passes", "use_directory", "expected_exit_code"),
+    [(False, False, 1), (False, True, 1), (True, False, 0)],
+)
+def test_cli_reports_assertion_failures_after_running_all_scripts(
+    tmp_path, monkeypatch, caplog, first_test_passes, use_directory, expected_exit_code
+):
+    source = dedent("""\
+        class ScenarioOtelTest:
+            def requirements(self):
+                return ()
+
+            def on_stop(self, telemetry, stdout, stderr, returncode):
+                assert {passes}, "intentional assertion failure"
+        """)
+    first = tmp_path / "first.py"
+    first.write_text(source.format(passes=first_test_passes), encoding="utf-8")
+    second = tmp_path / "second.py"
+    second.write_text(source.format(passes=True), encoding="utf-8")
+    script_paths = [tmp_path] if use_directory else [first, second]
+    monkeypatch.setattr(
+        sys, "argv", ["oteltest", "-d", str(tmp_path), *map(str, script_paths)]
+    )
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    caplog.set_level(logging.INFO, logger="oteltest")
+
+    with (
+        mock.patch("oteltest.private.GrpcSink"),
+        mock.patch("oteltest.private.raise_if_port_in_use"),
+        mock.patch("oteltest.private.Venv"),
+        mock.patch("oteltest.private.run_python_script", return_value=("", "", 0)),
+        pytest.raises(SystemExit) as exit_status,
+    ):
+        runpy.run_module("oteltest.main", run_name="__main__")
+
+    assert exit_status.value.code == expected_exit_code
+    assert "Success: second.py" in caplog.text
+    assert (tmp_path / "json" / "first.0.json").is_file()
+    assert (tmp_path / "json" / "second.0.json").is_file()
+
+
+def test_runner_starts_and_stops_opamp_server(tmp_path):
     callback_calls = []
     on_stop_calls = []
 
@@ -224,7 +267,7 @@ def test_opamp_server_lifecycle_is_part_of_script_setup(tmp_path):
         mock.patch("oteltest.private.save_telemetry_json"),
         mock.patch("oteltest.private.raise_if_port_in_use"),
     ):
-        setup_script_environment(
+        run_one_test(
             str(tmp_path / "venvs"),
             str(tmp_path),
             "scenario.py",
@@ -242,7 +285,7 @@ def test_opamp_server_lifecycle_is_part_of_script_setup(tmp_path):
     assert on_stop_calls == [(handler.telemetry, "stdout", "stderr", 0)]
 
 
-def test_script_setup_stops_both_servers_after_failure(tmp_path):
+def test_runner_stops_both_servers_after_failure(tmp_path):
     class RunnerOtelTest:
         def requirements(self):
             return []
@@ -274,7 +317,7 @@ def test_script_setup_stops_both_servers_after_failure(tmp_path):
         mock.patch("oteltest.private.raise_if_port_in_use"),
         pytest.raises(RuntimeError, match="subject failed"),
     ):
-        setup_script_environment(
+        run_one_test(
             str(tmp_path / "venvs"),
             str(tmp_path),
             "scenario.py",
